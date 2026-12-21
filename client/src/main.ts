@@ -1060,8 +1060,8 @@ function drawLoading(text: string, p: number) {
     renderer.draw([], [0, 0, 0]);
     drawLoading("正在读取资源索引……", 0);
     await assets.init((p) => drawLoading("正在读取资源索引……", p * 0.15));
-    const n = assets.coreCount;
-    await assets.preloadCore((p) => drawLoading(`正在加载界面资源（${Math.round(p * n)} / ${n}）……`, 0.15 + p * 0.85));
+    // 登录前只等登录画面的图（背景和按钮高亮）；其余界面图进登录画面后在后台继续加载
+    await assets.preloadLogin([CG.ID_PASS, CG.ID_PASS_OK, CG.ID_PASS_QUIT], (p) => drawLoading("正在加载登录画面……", 0.15 + p * 0.85));
   } catch (e) {
     ctx2d.fillStyle = "#fff";
     ctx2d.font = `${FONT_SIZE}px ${FONT_FAMILY}`;
@@ -1070,6 +1070,7 @@ function drawLoading(text: string, p: number) {
   }
   app.go(new LoginScreen(app, { auto: true })); // 有记住的登录（或这个分页重载前的登录）就自动登录
   requestAnimationFrame(frame);
+  assets.preloadCoreInBackground();
   // 原版鼠标光标（CG_MOUSE_CURSOR，原版画在鼠标点 +16,+16 处）。做成 CSS 光标由系统绘制，不随帧率卡顿
   const cur = await assets.imageCanvas(CG.MOUSE_CURSOR);
   if (cur) {

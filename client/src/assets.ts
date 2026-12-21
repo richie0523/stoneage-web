@@ -11,7 +11,7 @@ export const ANIM = { ATTACK: 0, DAMAGE: 1, DEAD: 2, STAND: 3, WALK: 4, HAND: 6,
 const SETS = ["i8", "rgba"];
 
 // 显存里的图集页：没用了很久、总量超过 gpuBudget 时先释放（core 是登录前预加载的界面页，不释放）
-interface PageSlot { tex: Texture | null; used: number; core: boolean; }
+interface PageSlot { tex: Texture | null; used: number; core: boolean; loading?: Promise<void>; } // loading：正在读的那一次，核心页预加载可以等它，不必重复下载
 
 export class Assets {
   private manifest: any;
@@ -29,6 +29,9 @@ export class Assets {
   private imgChunks = new Map<number, [number, number]>(); // 块号 → [偏移, 个数]
   private animAt = new Map<number, number>();              // 动画编号 → 偏移
   private corePages: [number, number][] = [];
+  private coreKeys = new Set<string>(); // 核心页的 "set/page"，按需加载到这些页时也标成 core，不释放
+  coreBackgroundDone = 0; // 后台已经处理完的其余核心页数（调试用）
+  coreBackgroundTotal = 0;
   // 显存：每帧 tick() 一次；超过预算就把 120 帧（约 2 秒）没用过的页释放，从最久没用的开始
   private frameNo = 0;
   gpuBytes = 0;
@@ -79,24 +82,61 @@ export class Assets {
     }
     const core = v.getUint32(o, true); o += 4;
     for (let i = 0; i < core; i++, o += 4) this.corePages.push([v.getUint8(o), v.getUint16(o + 2, true)]);
+    for (const [set, page] of this.corePages) this.coreKeys.add(`${set}/${page}`);
     this.index = v;
   }
 
-  /** 登录前把核心页（界面、登录画面、选形象用的角色）传进显存；progress 是 0..1 */
-  async preloadCore(progress: (p: number) => void) {
-    let done = 0, next = 0;
-    const list = this.corePages;
+  /** 读一张核心页进显存并标成 core。已经在读（按需加载先开始了）就等那一次；已经读好就直接返回 */
+  private loadCorePage(set: number, page: number): Promise<void> {
+    const key = `${set}/${page}`;
+    const s = this.pages.get(key);
+    if (s) {
+      s.core = true;
+      if (s.tex) return Promise.resolve();
+      if (s.loading) return s.loading;
+    }
+    const slot: PageSlot = s ?? { tex: null, used: 0, core: true };
+    this.pages.set(key, slot);
+    const loading = this.renderer.loadTexture(this.pageUrl(set, page), set === 0).then(
+      (tex) => { if (this.pages.get(key) === slot) this.setTexture(slot, tex); else this.renderer.deleteTexture(tex); },
+      () => { if (this.pages.get(key) === slot) this.pages.delete(key); }, // 失败就删掉，下次要用时按需再读
+    ).finally(() => { slot.loading = undefined; });
+    slot.loading = loading;
+    return loading;
+  }
+
+  /** 登录前只等登录画面用到的核心页（按图号给出），progress 是 0..1 */
+  async preloadLogin(cgs: number[], progress: (p: number) => void) {
+    const want = new Set<string>();
+    for (const cg of cgs) {
+      const idx = this.tile(cg);
+      const e = idx === undefined ? null : this.image(idx);
+      if (e && e.page >= 0) want.add(`${e.set}/${e.page}`);
+    }
+    this.loginKeys = want;
+    const list = this.corePages.filter(([set, page]) => want.has(`${set}/${page}`));
+    // 登录图不在核心页清单里时也照样先读
+    for (const key of want) if (!list.some(([set, page]) => `${set}/${page}` === key)) { const [a, b] = key.split("/"); list.push([Number(a), Number(b)]); }
+    let done = 0;
+    await Promise.all(list.map(async ([set, page]) => { await this.loadCorePage(set, page); progress(++done / list.length); }));
+    if (!list.length) progress(1);
+  }
+  private loginKeys = new Set<string>();
+
+  /** 其余核心页（界面、选形象用的角色等）在后台继续加载，不挡住登录画面；按需加载仍然有效 */
+  preloadCoreInBackground() {
+    const list = this.corePages.filter(([set, page]) => !this.loginKeys.has(`${set}/${page}`));
+    this.coreBackgroundTotal = list.length;
+    this.coreBackgroundDone = 0;
+    let next = 0;
     const worker = async () => {
       while (next < list.length) {
         const [set, page] = list[next++];
-        const key = `${set}/${page}`;
-        const slot: PageSlot = { tex: null, used: 0, core: true };
-        this.pages.set(key, slot);
-        try { this.setTexture(slot, await this.renderer.loadTexture(this.pageUrl(set, page), set === 0)); } catch { this.pages.delete(key); }
-        progress(++done / list.length);
+        await this.loadCorePage(set, page);
+        this.coreBackgroundDone++;
       }
     };
-    await Promise.all(Array.from({ length: 6 }, worker));
+    void Promise.all(Array.from({ length: 6 }, worker));
   }
 
   get coreCount() { return this.corePages.length; }
@@ -146,11 +186,13 @@ export class Assets {
     const key = `${set}/${page}`;
     const s = this.pages.get(key);
     if (s) { s.used = this.frameNo; return s.tex; }
-    const slot: PageSlot = { tex: null, used: this.frameNo, core: false };
+    const slot: PageSlot = { tex: null, used: this.frameNo, core: this.coreKeys.has(key) };
     this.pages.set(key, slot);
-    this.load(this.renderer.loadTexture(this.pageUrl(set, page), set === 0).then((tex) => {
+    const loading = this.renderer.loadTexture(this.pageUrl(set, page), set === 0).then((tex) => {
       if (this.pages.get(key) === slot) this.setTexture(slot, tex); else this.renderer.deleteTexture(tex);
-    }));
+    });
+    slot.loading = loading.then(() => { slot.loading = undefined; }, () => { slot.loading = undefined; });
+    this.load(loading);
     return null;
   }
 
