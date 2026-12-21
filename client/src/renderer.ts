@@ -22,7 +22,7 @@ const FS_RGBA = `#version 300 es
 precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uPage;
 void main(){ vec4 c = texelFetch(uPage, ivec2(vUv), 0); if (c.a == 0.) discard; o = c; }`;
 
-const SCENE_W = 800, SCENE_H = 600; // 逻辑分辨率（界面座标）
+const SCENE_W = 800, SCENE_H = 600; // 初始逻辑分辨率；地图铺满时 setView 改成窗口的比例
 const VS_BLIT = `#version 300 es
 in vec2 aPos; out vec2 vUv;
 void main(){ vUv = aPos * 0.5 + 0.5; gl_Position = vec4(aPos, 0., 1.); }`;
@@ -50,8 +50,10 @@ export class Renderer {
   private verts = new Float32Array(4096 * FLOATS_PER_QUAD); // 不够时加倍
   private vboSize = 0;
   private palette: Texture | null = null;
-  private fbo: WebGLFramebuffer;      // 800×600 的离屏场景
+  private fbo: WebGLFramebuffer;      // 离屏场景，逻辑分辨率 sceneW×sceneH
   private scene: WebGLTexture;
+  private sceneW = SCENE_W;
+  private sceneH = SCENE_H;
   private blit: { p: WebGLProgram; vao: WebGLVertexArrayObject; uTex: WebGLUniformLocation | null; uSize: WebGLUniformLocation | null };
   paletteA = 0;
   paletteB = 0;
@@ -150,6 +152,16 @@ export class Renderer {
   /** 释放一张纹理的显存（Assets 的显存预算用） */
   deleteTexture(t: Texture) { this.gl.deleteTexture(t.tex); }
 
+  /** 离屏场景的逻辑分辨率。地图铺满窗口时比 800×600 更宽或更高，和画布同一个比例 */
+  setView(w: number, h: number) {
+    w = Math.max(1, Math.round(w)); h = Math.max(1, Math.round(h));
+    if (w === this.sceneW && h === this.sceneH) return;
+    this.sceneW = w; this.sceneH = h;
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, this.scene);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  }
+
   /** 页面真的关掉时主动交还 WebGL 上下文与显存（浏览器本来也会回收，这只是让它早一点） */
   dispose() { this.gl.getExtension("WEBGL_lose_context")?.loseContext(); }
 
@@ -158,7 +170,7 @@ export class Renderer {
    * 每批只换纹理、画缓冲里的那一段。
    */
   draw(quads: Quad[], clear: [number, number, number]) {
-    const gl = this.gl, W = SCENE_W, H = SCENE_H;
+    const gl = this.gl, W = this.sceneW, H = this.sceneH;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
     gl.viewport(0, 0, W, H);
     gl.clearColor(clear[0], clear[1], clear[2], 1);
@@ -178,11 +190,11 @@ export class Renderer {
     gl.bindVertexArray(this.blit.vao);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.scene);
-    const shrink = gl.canvas.width < SCENE_W || gl.canvas.height < SCENE_H;
+    const shrink = gl.canvas.width < this.sceneW || gl.canvas.height < this.sceneH;
     if (shrink) gl.generateMipmap(gl.TEXTURE_2D); // 只有缩小时才做；没有 mipmap 时不能用 mipmap 过滤（纹理不完整会采样成黑色）
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, shrink ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
     gl.uniform1i(this.blit.uTex, 0);
-    gl.uniform2f(this.blit.uSize, SCENE_W, SCENE_H);
+    gl.uniform2f(this.blit.uSize, this.sceneW, this.sceneH);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
     gl.bindVertexArray(null);
     gl.enable(gl.BLEND);

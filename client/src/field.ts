@@ -14,7 +14,13 @@ import type { Quad } from "./renderer.ts";
 export const MOVE: [number, number][] = [[-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1]];
 export let STEP_MS = 260;     // 自己每走一格的时长；原版 260 ms（服务端最短 200 ms，留出余量），服务端按 rules.walkSpeed 缩放后在 EnterFloor.step 送来
 export function setStepMs(ms: number) { if (ms >= 50 && ms <= 2000) STEP_MS = ms; }
-const VIEW = 15;              // 请求地图的半径
+const VIEW = 15;              // 请求地图的半径（800×600 时够用；更宽的画面用 mapSpan）
+
+/** 画面逻辑尺寸需要的请求半径。边长不超过服务端一次 MapReq 的上限（64） */
+export function mapSpan(w: number, h: number): number {
+  const a = Math.ceil(w / 2 / 32), b = Math.ceil(h / 2 / 24);
+  return Math.min(30, Math.max(VIEW, Math.ceil((a + b) / 2) + 2));
+}
 const CG_INVISIBLE = 99;      // 小于等于该值的地块 / 物件编号不绘制（map.cpp drawMap：tile > CG_INVISIBLE 才画；含 20..59 的声音记号、60..79 的事件标记）
 
 // 循环播放的动作（character.cpp：挥手、高兴、生气、悲伤、走动、站立、点头）
@@ -485,10 +491,10 @@ export class Field {
       }
       run = null;
     };
-    const yMax = Math.min(this.height - 1, s.y + VIEW);
-    for (let y = Math.max(0, s.y - VIEW); y <= yMax; y++) {
+    const yMax = Math.min(this.height - 1, s.y + this.span);
+    for (let y = Math.max(0, s.y - this.span); y <= yMax; y++) {
       let x1 = Infinity, x2 = -Infinity;
-      for (let x = Math.max(0, s.x - VIEW); x <= Math.min(this.width - 1, s.x + VIEW); x++)
+      for (let x = Math.max(0, s.x - this.span); x <= Math.min(this.width - 1, s.x + this.span); x++)
         if (!this.walk[y * this.width + x]) { x1 = Math.min(x1, x); x2 = x + 1; }
       if (x1 === Infinity) { flush(y); continue; }
       if (run && (run[0] !== x1 || run[1] !== x2)) flush(y);
@@ -574,6 +580,7 @@ export class Field {
     this.requestView();
   }
 
+  span = VIEW;                                   // 这一帧请求地图的半径（mapSpan）
   follower = false;                              // 在队伍里而且不是队长（partyModeFlag 且不是 LEADER）
   locked = false;                                // 摆着摊 / 看着摊位（vendor.ts，原版 iOnStreetVendor）：不能走，方向键只转身
   private followSteps: [number, number, number, number][] = []; // x, y, dir, 收到的时刻
@@ -676,7 +683,7 @@ export class Field {
     const cx = W / 2, cy = H / 2 + 24;
     const sx = (x: number, y: number) => cx + (x - px + (y - py)) * 32;
     const sy = (x: number, y: number) => cy + (y - py - (x - px)) * 24;
-    const R = VIEW + 2;
+    const R = this.span + 2;
     const x0 = Math.max(0, Math.floor(px) - R), x1 = Math.min(this.width - 1, Math.ceil(px) + R);
     const y0 = Math.max(0, Math.floor(py) - R), y1 = Math.min(this.height - 1, Math.ceil(py) + R);
 
@@ -714,7 +721,7 @@ export class Field {
       if (ex < -100 || ey < -100 || ex > W + 100 || ey > H + 200) continue;
       const walking = a.moving(now) || (a === s && (this.wantDir >= 0 || this.target !== null));
       const f = a.frameOf(this.assets, now, walking);
-      if (a.se) { sfx(a.se, ex); a.se = 0; }
+      if (a.se) { sfx(a.se, (ex - W / 2) * (800 / W) + 400); a.se = 0; }
       const q = f && this.imageQuad(f[0], ex + f[1], ey + f[2]);
       if (q) {
         const flat = a.kind === "item" || a.kind === "gold"; // 地上的道具与石币贴着地面，同一格的人画在它上面

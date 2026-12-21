@@ -7,6 +7,17 @@ import type { Quad } from "./renderer.ts";
 
 export const OFFSET_640: [number, number] = [80, 60];
 
+/** 这一帧的逻辑画面。平时是 800×600；地图铺满窗口时按同样的像素大小加宽或加高，800×600 的界面放在正中（ox, oy） */
+export const viewBox = { w: 800, h: 600, ox: 0, oy: 0 };
+
+export function syncMapView(fill: boolean, cssW: number, cssH: number) {
+  if (!fill || cssW < 1 || cssH < 1) { viewBox.w = 800; viewBox.h = 600; viewBox.ox = 0; viewBox.oy = 0; return; }
+  if (cssW / cssH >= 4 / 3) { viewBox.h = 600; viewBox.w = Math.max(800, Math.round(600 * cssW / cssH)); }
+  else { viewBox.w = 800; viewBox.h = Math.max(600, Math.round(800 * cssH / cssW)); }
+  viewBox.ox = (viewBox.w - 800) / 2;
+  viewBox.oy = (viewBox.h - 600) / 2;
+}
+
 // 原版文字调色（loadrealbin.h FontPal）
 export const FONT = {
   WHITE: "#ffffff", AQUA: "#00ffff", PURPLE: "#ff00ff", BLUE: "#4848fa", YELLOW: "#ffea39",
@@ -32,14 +43,23 @@ export interface Box { x1: number; y1: number; x2: number; y2: number; color: st
 /** 直接画在 2D 覆盖层上的小画布（自动地图这种逐像素画的东西），在方框与文字之前 */
 export interface Pic { canvas: HTMLCanvasElement; x: number; y: number; }
 
+/** 屏幕上的点 → 800×600。竖屏时 #app 顺时针转了 90°，视觉框的宽高和布局宽高对调，点要转回去 */
+function toLogical(canvas: HTMLCanvasElement, clientX: number, clientY: number): [number, number] {
+  const r = canvas.getBoundingClientRect();
+  const w = canvas.offsetWidth, h = canvas.offsetHeight;
+  if (w < 1 || h < 1) return [-1, -1];
+  const dx = clientX - (r.left + r.width / 2), dy = clientY - (r.top + r.height / 2);
+  const turned = w > h !== r.width > r.height;
+  const lx = turned ? dy : dx, ly = turned ? -dx : dy;
+  return [(lx + w / 2) * (viewBox.w / w), (ly + h / 2) * (viewBox.h / h)];
+}
+
 export class Mouse {
   x = -1; y = -1; down = false; clicked = false; rightClicked = false;
   downAt = 0; // 左键按下的时刻（原版 mouseLeftPushTime 用）
   attach(canvas: HTMLCanvasElement) {
-    const pos = (e: MouseEvent) => {
-      const r = canvas.getBoundingClientRect(); // 画布的像素数跟着显示大小变（fitView），滑鼠要换算成 800×600 的逻辑座标
-      this.x = (e.clientX - r.left) * (800 / r.width);
-      this.y = (e.clientY - r.top) * (600 / r.height);
+    const pos = (e: { clientX: number; clientY: number }) => {
+      [this.x, this.y] = toLogical(canvas, e.clientX, e.clientY); // 画布像素数跟着显示大小变（fitView），换算成 800×600
     };
     canvas.addEventListener("mousemove", pos);
     canvas.addEventListener("mousedown", (e) => {
@@ -54,6 +74,7 @@ export class Mouse {
 }
 
 export class Ui {
+  ox = 0; oy = 0; // 界面座标加到地图画面上的位移（地图铺满时把 800×600 挪到正中）
   quads: Quad[] = [];
   texts: Text[] = [];
   boxes: Box[] = [];
@@ -79,6 +100,7 @@ export class Ui {
     // 点击按按下那一刻的鼠标位置、对照上一帧的热区判定（鼠标移过去立刻按下，也不能漏掉）
     if (this.mouse.clicked) this.hot = this.hitAt(this.mouse.x, this.mouse.y);
     this.clickHot = this.mouse.clicked ? this.hot : "";
+    this.ox = this.oy = 0;
     this.quads = []; this.texts = []; this.boxes = []; this.hits = []; this.pics = [];
     this.bottomLine = "";
     this.clickSound = false;
@@ -98,7 +120,7 @@ export class Ui {
     this.hot = this.hitAt(this.mouse.x, this.mouse.y);
     if (this.bottomLine) this.text(8, this.bottomLineY, this.bottomLine, FONT.WHITE);
     this.bottomLineY = 580;
-    if (this.debug) for (const h of this.hits) if (h.id !== "modal-block") this.box(h.x1, h.y1, h.x2, h.y2, "#ff00ff", false);
+    if (this.debug) for (const h of this.hits) if (h.id !== "modal-block") this.boxes.push({ x1: h.x1, y1: h.y1, x2: h.x2, y2: h.y2, color: "#ff00ff", fill: false });
     this.mouse.clicked = false;
     this.mouse.rightClicked = false;
   }
@@ -124,9 +146,9 @@ export class Ui {
     if (!e || e.page < 0) return false;
     const tex = this.assets.page(e.set, e.page);
     const qx = Math.round(x + e.ox), qy = Math.round(y + e.oy);
-    if (tex) this.quads.push({ tex, x: qx, y: qy, u: e.x, v: e.y, w: e.w, h: e.h });
+    if (tex) this.quads.push({ tex, x: qx + this.ox, y: qy + this.oy, u: e.x, v: e.y, w: e.w, h: e.h });
     if (id) {
-      this.hits.push({ id, x1: qx, y1: qy, x2: qx + e.w, y2: qy + e.h });
+      this.hits.push({ id, x1: qx + this.ox, y1: qy + this.oy, x2: qx + e.w + this.ox, y2: qy + e.h + this.oy });
       if (highlight) this.interactive.add(id);
       const on = this.hovered(id);
       if (on && highlight) this.box(qx - 2, qy - 2, qx + e.w + 2, qy + e.h + 2, boxColor(), false);
@@ -144,7 +166,7 @@ export class Ui {
 
   /** MakeHitBox：矩形热区，悬停时画原版的闪烁框 */
   hitBox(x1: number, y1: number, x2: number, y2: number, id: string, highlight = true): boolean {
-    this.hits.push({ id, x1, y1, x2, y2 });
+    this.hits.push({ id, x1: x1 + this.ox, y1: y1 + this.oy, x2: x2 + this.ox, y2: y2 + this.oy });
     if (highlight) this.interactive.add(id);
     const on = this.hovered(id);
     if (on && highlight) this.box(x1, y1, x2, y2, boxColor(), false);
@@ -163,11 +185,11 @@ export class Ui {
         w = monoWidth(text) * size / 14;
         x1 = Math.round(cx - w / 2);
       }
-      this.hits.push({ id, x1: x1 - 2, y1: y - 2, x2: x1 + w + 2, y2: y + size + 2 });
+      this.hits.push({ id, x1: x1 - 2 + this.ox, y1: y - 2 + this.oy, x2: x1 + w + 2 + this.ox, y2: y + size + 2 + this.oy });
       this.interactive.add(id);
       if (this.hovered(id)) this.box(x1 - 3, y - 4, x1 + w + 2, y + size + 4, boxColor(), false);
     }
-    this.texts.push({ x, y, text, color, size });
+    this.texts.push({ x: x + this.ox, y: y + this.oy, text, color, size });
     return id ? this.clicked(id) : false;
   }
 
@@ -182,10 +204,10 @@ export class Ui {
     return this.text(x, y, text, color, id);
   }
 
-  pic(canvas: HTMLCanvasElement, x: number, y: number) { this.pics.push({ canvas, x, y }); }
+  pic(canvas: HTMLCanvasElement, x: number, y: number) { this.pics.push({ canvas, x: x + this.ox, y: y + this.oy }); }
 
   box(x1: number, y1: number, x2: number, y2: number, color: string, fill: boolean) {
-    this.boxes.push({ x1, y1, x2, y2, color, fill });
+    this.boxes.push({ x1: x1 + this.ox, y1: y1 + this.oy, x2: x2 + this.ox, y2: y2 + this.oy, color, fill });
   }
 
   /** MakeWindowDisp：原版九宫格窗口（CG_WND_G_0 = 26001 起 9 张 64×48），sizeX × sizeY 格 */
@@ -196,7 +218,7 @@ export class Ui {
       const col = i === 0 ? 0 : i === sizeX - 1 ? 2 : 1;
       this.image(base + row + col, x + 32 + i * 64, y + 24 + j * 48);
     }
-    if (id) this.hits.push({ id, x1: x, y1: y, x2: x + sizeX * 64, y2: y + sizeY * 48 });
+    if (id) this.hits.push({ id, x1: x + this.ox, y1: y + this.oy, x2: x + sizeX * 64 + this.ox, y2: y + sizeY * 48 + this.oy });
   }
 }
 
@@ -226,7 +248,10 @@ const deviceSize = new WeakMap<HTMLCanvasElement, [number, number]>();
 function trackDeviceSize(canvas: HTMLCanvasElement, maxW: number, maxH: number): [number, number] {
   if (!deviceSize.has(canvas)) {
     deviceSize.set(canvas, [800, 600]);
-    const set = (w: number, h: number) => deviceSize.set(canvas, [Math.max(1, Math.min(maxW, Math.round(w))), Math.max(1, Math.min(maxH, Math.round(h)))]);
+    const set = (w: number, h: number) => {
+      const s = Math.min(1, maxW / Math.max(1, w), maxH / Math.max(1, h)); // 超过上限时按比例缩小，避免宽画面被单独裁掉一边
+      deviceSize.set(canvas, [Math.max(1, Math.round(w * s)), Math.max(1, Math.round(h * s))]);
+    };
     const ro = new ResizeObserver(([e]) => {
       const d = e.devicePixelContentBoxSize?.[0];
       if (d) set(d.inlineSize, d.blockSize);
@@ -243,11 +268,11 @@ export function fitView(canvas: HTMLCanvasElement) {
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
 }
 
-/** 2D 覆盖层：字与方框按实际像素画（800×600 的字被拉大后，字和 1 像素的黑色阴影会糊成重影），逻辑座标仍是 800×600 */
+/** 2D 覆盖层：字与方框按实际像素画。逻辑座标是 viewBox（平时 800×600，地图铺满时更大） */
 export function fitOverlay(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D) {
   const [w, h] = trackDeviceSize(canvas, 3200, 2400);
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-  ctx.setTransform(canvas.width / 800, 0, 0, canvas.height / 600, 0, 0);
+  ctx.setTransform(canvas.width / viewBox.w, 0, 0, canvas.height / viewBox.h, 0, 0);
 }
 
 /** 把界面的文字与方框画到 2D 覆盖层。原版是字右下错开 1 像素的黑影；放大后错开的黑影在浅色背景上看起来像重影，
@@ -314,11 +339,11 @@ export class InputBox {
   }
 
   layout() {
-    const r = this.canvas.getBoundingClientRect(), p = this.canvas.parentElement!.getBoundingClientRect();
-    const k = r.width / 800; // 逻辑座标 → CSS 像素
+    // 用布局宽度，不用 getBoundingClientRect：竖屏时祖先转了 90°，视觉框的宽是布局的高
+    const k = this.canvas.offsetWidth / viewBox.w;
     const [x, y, w, h] = this.rect;
     Object.assign(this.el.style, {
-      left: `${r.left - p.left + x * k}px`, top: `${r.top - p.top + y * k}px`,
+      left: `${(x + viewBox.ox) * k}px`, top: `${(y + viewBox.oy) * k}px`,
       width: `${w * k}px`, height: `${h * k}px`, fontSize: `${FONT_SIZE * k}px`,
     });
   }

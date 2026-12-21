@@ -19,7 +19,7 @@ import { battleItems } from "./items.ts";
 import { album } from "./album.ts";
 import type { AiSettings } from "./ai.ts";
 import { smartChoose, type AiMemory, type SmartFighter } from "./aismart.ts";
-import { FONT, SYS, boxColor, measure, wrapBytes, type Ui } from "./ui.ts";
+import { FONT, SYS, boxColor, measure, viewBox, wrapBytes, type Ui } from "./ui.ts";
 
 const CG = {
   BTN_ATTACK: 25100, BTN_JUJUTU: 25102, BTN_CAPTURE: 25104, BTN_HELP: 25106, BTN_GUARD: 25108,
@@ -455,7 +455,7 @@ export class BattleScreen {
       const up = (n: number) => { const m = Math.min(12, Math.max(0, n)); return (24 * m - m * (m - 1)) / 4; };
       const yy = p.stay ? y : f < 12 ? y - up(f) : f < 24 ? y - 39 + (39 - up(24 - f)) : y;
       if (p.icon) ui.image(p.icon, x, yy);
-      if (p.text) ui.texts.push({ x, y: yy - 8, text: p.text, color: p.color ?? FONT.RED, align: "center" });
+      if (p.text) ui.texts.push({ x: x + ui.ox, y: yy - 8 + ui.oy, text: p.text, color: p.color ?? FONT.RED, align: "center" });
     } });
   }
 
@@ -1268,11 +1268,12 @@ export class BattleScreen {
     if (idle && !this.end && this.menuAt === 0 && this.tiles !== null && !(this.surprise === 2 && this.turns === 0)) this.openMenu(now);
 
     this.drawBackground();
+    ui.ox = viewBox.ox; ui.oy = viewBox.oy; // 背景铺满窗口，人和面板仍按 800×600 放在正中
     this.drawFighters(now);
     this.drawFx(now);
     if (this.watch) { // 观战：上方写着观战中，右下角可以离开
       ui.box(400 - 80, 40, 400 + 80, 62, "rgba(0,0,0,0.6)", true);
-      ui.texts.push({ x: 400, y: 44, text: `观战中　第 ${this.turns + 1} 回合`, color: FONT.YELLOW, align: "center" });
+      ui.texts.push({ x: 400 + ui.ox, y: 44 + ui.oy, text: `观战中　第 ${this.turns + 1} 回合`, color: FONT.YELLOW, align: "center" });
       if (ui.text(640, 500, "【 离开观战 】", FONT.AQUA, "watch-leave")) this.host.send("leave", -1);
     }
     // AI_Choosen：自动战斗决定的事，播放中靠右画在 (640 − 宽 − 4, 440) + (80, 60)
@@ -1282,7 +1283,7 @@ export class BattleScreen {
     if (this.banner.text && now < this.banner.until) {
       const w = measure(this.banner.text) + 24;
       ui.box(400 - w / 2, 12, 400 + w / 2, 34, "rgba(0,0,0,0.6)", true);
-      ui.texts.push({ x: 400, y: 16, text: this.banner.text, color: FONT.YELLOW, align: "center" });
+      ui.texts.push({ x: 400 + ui.ox, y: 16 + ui.oy, text: this.banner.text, color: FONT.YELLOW, align: "center" });
     }
     // SurprisalDisp：第一回合播完之前显示
     // 战场属性（BV）：画在左上角
@@ -1298,7 +1299,7 @@ export class BattleScreen {
       if (now - this.endIdleAt > 600) this.host.finish(this.end);
     }
     const fade = 1 - Math.min(1, (now - this.startAt) / 400);
-    if (fade > 0) ui.box(0, 0, 800, 600, `rgba(0,0,0,${fade.toFixed(2)})`, true);
+    if (fade > 0) ui.boxes.push({ x1: 0, y1: 0, x2: viewBox.w, y2: viewBox.h, color: `rgba(0,0,0,${fade.toFixed(2)})`, fill: true });
   }
 
   /** 快速战斗的一帧：播完排队的动画（静音、快进），轮到下指令就马上照战斗设定下；打完回到地图。只在画面上方写一行字 */
@@ -1323,7 +1324,7 @@ export class BattleScreen {
     if (now - this.quickAt < 1500) return;
     const label = `快速战斗中…　第 ${this.turns + 1} 回合`, ui = this.host.ui;
     ui.box(400 - 90, 40, 400 + 90, 62, "rgba(0,0,0,0.6)", true);
-    ui.texts.push({ x: 400, y: 44, text: label, color: FONT.YELLOW, align: "center" });
+    ui.texts.push({ x: 400 + ui.ox, y: 44 + ui.oy, text: label, color: FONT.YELLOW, align: "center" });
   }
   private quickAt = 0; // 快速战斗开始画的时刻
   private aiSaid = new Set<string>(); // 智能战斗这一场说过的话（每回合都缺补血时不要一直刷）
@@ -1363,12 +1364,13 @@ export class BattleScreen {
   private drawBackground() {
     const ui = this.host.ui, t = this.tiles;
     if (!t || t.length < 400) return;
-    // 20×20 的图样斜向铺开；800×600 下 20×20 盖不满四角（原版 800 模式改用 33×33 的 .sabex），这里按 20 取模铺 30×30
-    const R = 30, c = (R - 1) / 2;
+    // 20×20 的图样斜向铺开，按 20 取模；至少 30×30，窗口更宽时再加，盖住整块画面
+    const cx = viewBox.w / 2, cy = viewBox.h / 2;
+    const R = Math.max(30, Math.ceil(viewBox.w / 32) + 1, Math.ceil(viewBox.h / 24) + 1), c = (R - 1) / 2;
     for (let i = 0; i < R; i++) for (let j = 0; j < R; j++) {
       const n = t[((i + 25) % 20) * 20 + ((j + 25) % 20)];
       if (!n) continue;
-      ui.image(n, 400 + (i - c) * 32 + (j - c) * 32, 300 + (i - c) * 24 - (j - c) * 24);
+      ui.image(n, cx + (i - c) * 32 + (j - c) * 32, cy + (i - c) * 24 - (j - c) * 24);
     }
   }
 
@@ -1384,7 +1386,7 @@ export class BattleScreen {
         if (!a.dead) {
           a.rect = [a.x - 30, a.y - 84, 60, 88];
           ui.box(a.x - 30, a.y - 84, a.x + 30, a.y + 4, "rgba(255,255,255,0.35)", false);
-          ui.texts.push({ x: Math.round(a.x), y: Math.round(a.y - 48), text: "？", color: FONT.GRAY, align: "center" });
+          ui.texts.push({ x: Math.round(a.x) + ui.ox, y: Math.round(a.y - 48) + ui.oy, text: "？", color: FONT.GRAY, align: "center" });
         }
         continue;
       }
@@ -1401,7 +1403,7 @@ export class BattleScreen {
     }
     for (const a of list) {
       // 头顶名字（BattleNameDisp：F11 开关，全部 20 人 "名字 LVn"，自己与自己的宠物黄字）；敌人的常显（原版要滑鼠移上去才显示）
-      if (!a.dead && (a.f.slot >= 10 || this.host.names())) ui.texts.push({ x: Math.round(a.x), y: Math.round(a.y - 96), text: `${a.f.name} LV${a.f.level}`, color: a.f.slot === this.me || a.f.slot === this.me + 5 ? FONT.YELLOW : FONT.WHITE, align: "center" });
+      if (!a.dead && (a.f.slot >= 10 || this.host.names())) ui.texts.push({ x: Math.round(a.x) + ui.ox, y: Math.round(a.y - 96) + ui.oy, text: `${a.f.name} LV${a.f.level}`, color: a.f.slot === this.me || a.f.slot === this.me + 5 ? FONT.YELLOW : FONT.WHITE, align: "center" });
       // 异常状态动画（katino）
       if (a.status > 0 && !a.dead) this.animAt(STATUS_SPR[a.status], a.x, a.y - 64, now);
       // 己方头顶的血条（HpMeterDisp）
@@ -1606,7 +1608,7 @@ export class BattleScreen {
     const m = { magicTarget: type, magicDead: dead };
     if (ui.mouse.rightClicked) { onBack(); return; }
     let wy = 416;
-    if (ui.mouse.y > 400) wy = 4;
+    if (ui.mouse.y - ui.oy > 400) wy = 4;
     ui.window(290, wy, 3, 2);
     ui.text(290 + 38, wy + 28, "请选择", FONT.YELLOW);
     ui.text(290 + 38, wy + 52, "您的目标", FONT.YELLOW);
@@ -1644,7 +1646,7 @@ export class BattleScreen {
     for (const a of group) {
       const [x, y, w, h] = a.rect!;
       if (a.f.slot !== hot) ui.box(x, y, x + w, y + h, boxColor(), false);
-      if (a.f.slot < 10) ui.texts.push({ x: a.x, y: y - 16, text: `${a.f.name} LV${a.f.level}`, color: FONT.WHITE, align: "center" }); // 敌人头上常显名字，滑过时不再画一次（会重影）
+      if (a.f.slot < 10) ui.texts.push({ x: a.x + ui.ox, y: y - 16 + ui.oy, text: `${a.f.name} LV${a.f.level}`, color: FONT.WHITE, align: "center" }); // 敌人头上常显名字，滑过时不再画一次（会重影）
     }
   }
 
@@ -1716,7 +1718,7 @@ export class BattleScreen {
     if (ui.mouse.rightClicked) { this.selecting = false; return; }
     // MakeWindowDisp(210, 356, 3, 2) 在 800 模式下平移到 (290, 416)；鼠标靠下时移到上方（_NEW_WIN_POS_）
     let wy = 416;
-    if (ui.mouse.y > 400) wy = 4;
+    if (ui.mouse.y - ui.oy > 400) wy = 4;
     ui.window(290, wy, 3, 2);
     ui.text(290 + 38, wy + 28, "请选择", FONT.YELLOW);
     ui.text(290 + 38, wy + 52, "您的目标", FONT.YELLOW);
@@ -1728,7 +1730,7 @@ export class BattleScreen {
       ui.hitBox(x, y, x + w, y + h, id); // 敌人头上本来就常显名字与等级（drawFighters），滑过时不再画一次，否则两行叠在一起像重影
       // 拿着回力镖时整排一起亮（battlemenu.cpp BATTLE_BP_BOOMERANG：ACT_ATR_HIT_BOX_ALLn）
       if (boomerang && ui.hovered(id)) for (const o of this.fighters.values()) if (Math.floor(o.f.slot / 5) === Math.floor(a.f.slot / 5) && o !== a && !o.dead && !o.gone && o.rect) ui.box(o.rect[0] - 2, o.rect[1] - 2, o.rect[0] + o.rect[2] + 2, o.rect[1] + o.rect[3] + 2, boxColor(), false);
-      if (a.f.slot < 10 && ui.hovered(id)) ui.texts.push({ x: Math.round(a.x), y: Math.round(a.y - 96), text: `${a.f.name} LV${a.f.level}`, color: FONT.YELLOW, align: "center" });
+      if (a.f.slot < 10 && ui.hovered(id)) ui.texts.push({ x: Math.round(a.x) + ui.ox, y: Math.round(a.y - 96) + ui.oy, text: `${a.f.name} LV${a.f.level}`, color: FONT.YELLOW, align: "center" });
       if (ui.clicked(id)) {
         sfx(217, 400); // BattleTargetSelect：选定目标
         const kind = this.capturing ? "capture" : "attack";
@@ -1784,7 +1786,7 @@ export class BattleScreen {
     ui.image(CG.PET_BTN_BASE, px, py);
     const skill = pet.info.skills.find((x) => x.slot === this.petSkill);
     if (this.petSelecting && skill) {
-      ui.texts.push({ x: px - 100, y: py - 7, text: skill.name, color: FONT.WHITE });
+      ui.texts.push({ x: px - 100 + ui.ox, y: py - 7 + ui.oy, text: skill.name, color: FONT.WHITE });
       ui.image(CG.PET_BTN_CANCEL, px, py, "pb-cancel");
       if (ui.clicked("pb-cancel")) { this.petSkill = -1; this.petSelecting = false; this.petWnd = true; }
     } else {
@@ -1829,7 +1831,7 @@ export class BattleScreen {
   private petTarget(type: number) {
     const ui = this.host.ui, me = this.me, pet = me + 5;
     let wy = 416;
-    if (ui.mouse.y > 400) wy = 4;
+    if (ui.mouse.y - ui.oy > 400) wy = 4;
     ui.window(290, wy, 3, 2);
     ui.text(290 + 38, wy + 28, "请选择", FONT.YELLOW);
     ui.text(290 + 38, wy + 52, "您的目标", FONT.YELLOW);
@@ -1847,7 +1849,7 @@ export class BattleScreen {
     for (const a of this.fighters.values()) {
       if (!ok(a.f.slot) || a.dead || a.gone || a.hidden || !a.rect) continue;
       const [x, y, w, h] = a.rect, id = `pt-${a.f.slot}`;
-      if (ui.hitBox(x, y, x + w, y + h, id) && a.f.slot < 10) ui.texts.push({ x: a.x, y: y - 16, text: `${a.f.name} LV${a.f.level}`, color: FONT.WHITE, align: "center" }); // 敌人头上常显名字，不重画
+      if (ui.hitBox(x, y, x + w, y + h, id) && a.f.slot < 10) ui.texts.push({ x: a.x + ui.ox, y: y - 16 + ui.oy, text: `${a.f.name} LV${a.f.level}`, color: FONT.WHITE, align: "center" }); // 敌人头上常显名字，不重画
       if (ui.clicked(id)) { this.sendPet(this.petSkill, a.f.slot); return; }
     }
   }

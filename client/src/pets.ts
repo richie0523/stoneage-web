@@ -275,6 +275,7 @@ export class PetWindow {
   /**
    * 扩展资料栏（像道具的说明窗口一样另开一个原版样式的窗口，在宠物窗口右边）。
    * 成长是 ×100 的整数（攻、防、敏、HP）；实际每级成长比预计好的绿字、差的红字。
+   * 实际下面一行是三维（攻 + 防 + 敏，不含血）。
    */
   private extPanel(p: PetInfo, rects: [number, number, number, number][]) {
     const ui = this.host.ui, x = this.ext.x, y = this.ext.y, ex = p.ext;
@@ -295,6 +296,7 @@ export class PetWindow {
     if (ex.real.length === 4) {
       const sum = (v: number[]) => v[0] + v[1] + v[2] + v[3] / 4; // 血大约是其他的 4 倍
       lines.push([`实际 ${four(ex.real, f)}`, sum(ex.real) >= sum(ex.grow) ? FONT.GREEN : FONT.RED]);
+      lines.push([`三维 ${((ex.real[0] + ex.real[1] + ex.real[2]) / 100).toFixed(2)}`, FONT.WHITE]);
     } else lines.push(["实际 （捕获后还没升过级）", FONT.GRAY]);
     if (ex.init.length === 4) lines.push([`1 级 ${four(ex.init, (v) => String(v))}`, FONT.WHITE]);
     lines.push([`抗性 ${["毒", "麻", "眠", "石", "醉", "乱"].map((n, i) => `${n}${ex.resist[i] ?? 0}`).join(" ")}`, FONT.WHITE]);

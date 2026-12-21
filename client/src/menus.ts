@@ -7,7 +7,7 @@
 // 坐标都是原版 800×600 模式下的值（这些窗口原版用 lpDraw->xSize 居中或固定在左上角，不再平移）。
 
 import type { PartyMember, S2CAccountInfo, S2CNpcWindow, S2CPets, S2CStatus, S2CVendorList, VendorEntry } from "./proto.gen.ts";
-import { FONT, SYS, measure, type Ui, InputBox } from "./ui.ts";
+import { FONT, SYS, measure, viewBox, type Ui, InputBox } from "./ui.ts";
 import { ItemWindow } from "./items.ts";
 import { TradeWindow } from "./trade.ts";
 import { ActionWindow } from "./actions.ts";
@@ -335,6 +335,8 @@ export class Menus {
   // （原版 800 模式下贴在左边，右侧露空），这里再补画一次铺满 800。
   private taskBar() {
     const ui = this.ui, TASK_BAR_X = 320, TASK_BAR_Y = 588;
+    const savedOy = ui.oy;
+    ui.oy = viewBox.h - 600; // 任务栏贴着画面下沿，不跟着 4:3 上下居中
     ui.image(CG.TASK_BAR_BACK, TASK_BAR_X, TASK_BAR_Y);
     ui.image(CG.TASK_BAR_BACK, TASK_BAR_X + 160, TASK_BAR_Y);
     const x = TASK_BAR_X, y = TASK_BAR_Y;
@@ -347,6 +349,7 @@ export class Menus {
     if (btn(CG.TASK_BAR_MAIL, 95, this.mail.open, "tb-mail")) this.toggleMail();
     if (btn(CG.TASK_BAR_ALBUM, 118, album.open, "tb-album")) this.toggleAlbum();
     if (btn(CG.TASK_BAR_SYSTEM, 140, this.systemOpen, "tb-system")) this.toggleSystem();
+    ui.oy = savedOy;
   }
 
   // ---------------- 地图窗口 ----------------

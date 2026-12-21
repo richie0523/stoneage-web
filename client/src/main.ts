@@ -5,10 +5,10 @@ import { Sound, setSfx } from "./audio.ts";
 import { MAP_BGM } from "./soundtable.ts";
 import { CLOSE_KICKED, Connection, trafficRates } from "./net.ts";
 import { loadResume, loadToken, saveResume } from "./authtoken.ts";
-import { Field, MIND_KEEP, MOVE, dirTo, type Label } from "./field.ts";
+import { Field, MIND_KEEP, MOVE, dirTo, mapSpan, type Label } from "./field.ts";
 import { Renderer } from "./renderer.ts";
 import { LineScreen, CharSelectScreen, LoginScreen, type App, type Screen, CG } from "./screens.ts";
-import { FONT, FONT_FAMILY, FONT_SIZE, InputBox, Mouse, Ui, drawOverlay, fitOverlay, fitView, measure } from "./ui.ts";
+import { FONT, FONT_FAMILY, FONT_SIZE, InputBox, Mouse, Ui, drawOverlay, fitOverlay, fitView, measure, syncMapView, viewBox } from "./ui.ts";
 import { FONT_PAL, Menus, saveSettings, settings } from "./menus.ts";
 import { ACTION_KEYS } from "./actions.ts";
 import { ETC, FieldPanel } from "./fieldpanel.ts";
@@ -47,6 +47,14 @@ function battleBgm(boss: boolean, floor: number, fieldBgm: number): number {
 }
 const mouse = new Mouse();
 mouse.attach(canvas);
+// 手机第一次点按进入全屏并锁横屏。浏览器不允许时，竖屏由 index.html 把画面转 90° 铺满
+if (matchMedia("(hover: none) and (pointer: coarse)").matches) {
+  addEventListener("gesturestart", (e) => e.preventDefault());
+  addEventListener("pointerdown", () => {
+    const req = document.documentElement.requestFullscreen?.({ navigationUI: "hide" });
+    req?.then(() => screen.orientation?.lock?.("landscape")).catch(() => {});
+  }, { once: true });
+}
 const ui = new Ui(assets, mouse);
 
 // ---------------------------------------------------------------------------
@@ -807,8 +815,10 @@ class FieldScreen implements Screen {
     this.encountFrame(f, now);
 
     // 鼠标操作（原版 map.cpp moveProc / drawGrid / turnAround）
+    f.span = mapSpan(viewBox.w, viewBox.h);
+    const cx = viewBox.w / 2, cy = viewBox.h / 2 + 24; // 主角仍在画面正中（比 800×600 的中心低 24）
     const onField = mouse.x >= 0 && !modal && !ui.overUi() && f.self !== null && !battle;
-    const grid = onField ? f.screenToGrid(mouse.x, mouse.y, 400, 324) : null;
+    const grid = onField ? f.screenToGrid(mouse.x, mouse.y, cx, cy) : null;
     // 按住左键 1 秒（MOVE_MODE_CHANGE_TIME）进入跟随模式：每 250ms 朝光标所在格重新走，再点一下退出
     if (mouse.down && onField && now - mouse.downAt >= 1000) this.moveMode = true;
     if (this.moveMode) {
@@ -861,26 +871,27 @@ class FieldScreen implements Screen {
     f.update(now);
     updatePalette(now, f.palette);
     const labels: Label[] = [];
-    ui.quads.push(...f.build(now, 800, 600, labels));
+    ui.quads.push(...f.build(now, viewBox.w, viewBox.h, labels));
     // 格子光标（CG_GRID_CURSOR，DISP_PRIO_GRID：画在地图和角色之上）；跟随模式下不显示
-    if (grid && !this.moveMode) { const [gx, gy] = f.gridToScreen(grid[0], grid[1], now, 400, 324); ui.image(CG.GRID_CURSOR, gx, gy); }
-    // 名字的范围（画在 (x, y − 14) 置中）碰到窗口就不画，免得一半压在窗口边上
+    if (grid && !this.moveMode) { const [gx, gy] = f.gridToScreen(grid[0], grid[1], now, cx, cy); ui.image(CG.GRID_CURSOR, gx, gy); }
+    // 名字的范围（画在 (x, y − 14) 置中）碰到窗口就不画，免得一半压在窗口边上。名字是地图座标，窗口矩形是 800×600
     const covered = (l: Label) => {
-      const w = measure(l.text) / 2, top = l.bubble ? l.y - 70 : l.y - 14;
-      return this.menus.rects.some(([x1, y1, x2, y2]) => l.x + w > x1 && l.x - w < x2 && l.y > y1 && top < y2);
+      const x = l.x - viewBox.ox, y = l.y - viewBox.oy, w = measure(l.text) / 2, top = l.bubble ? y - 70 : y - 14;
+      return this.menus.rects.some(([x1, y1, x2, y2]) => x + w > x1 && x - w < x2 && y > y1 && top < y2);
     };
     for (const l of labels) {
       if (modal || covered(l)) continue; // 对话框和窗口画在名字下面（名字在 2D 覆盖层），打开时先不画名字
-      if (l.bubble && (l.x < -40 || l.x > 840 || l.y < -20 || l.y > 660)) continue; // 人走出画面就不画气泡（以前会贴在画面边上）
+      if (l.bubble && (l.x < -40 || l.x > viewBox.w + 40 || l.y < -20 || l.y > viewBox.h + 60)) continue; // 人走出画面就不画气泡（以前会贴在画面边上）
       if (l.bubble) {
         // 头顶气泡：每行最多约 16 个字，最多 4 行
         const lines = wrap(l.text, 32).slice(0, 4);
         const w = Math.max(...lines.map((t) => measure(t))) + 12, h = lines.length * 16 + 4;
-        const x = Math.max(4 + w / 2, Math.min(796 - w / 2, l.x)), top = Math.max(4, l.y - 2 - h);
+        const x = Math.max(4 + w / 2, Math.min(viewBox.w - 4 - w / 2, l.x)), top = Math.max(4, l.y - 2 - h);
         ui.box(x - w / 2, top, x + w / 2, top + h, "rgba(0,0,0,0.6)", true);
         lines.forEach((t, i) => ui.texts.push({ x, y: top + 2 + i * 16, text: t, color: l.color, align: "center" }));
       } else ui.texts.push({ x: l.x, y: l.y - 14, text: l.text, color: l.color, align: "center" });
     }
+    ui.ox = viewBox.ox; ui.oy = viewBox.oy; // 后面的界面仍按 800×600 画在正中，不跟着地图拉宽
     // 聊天栏：左下角最近几行（行数在系统 → 聊天设定里调）
     const end = chatLog.length - chatScroll, lines = settings.chatLines > 0 && !this.chatWnd ? chatLog.slice(Math.max(0, end - settings.chatLines), end) : []; // 完整记录开着时不画（会叠在一起）
     lines.forEach((l, i) => ui.text(8, 548 - (lines.length - i) * 17, l.text, l.color));
@@ -910,7 +921,7 @@ class FieldScreen implements Screen {
       if (settings.minimap && !this.menus.windowOpen() && !modal) this.menus.mapWnd.miniFrame(792 - 160, 88); // 右上角小地图（地图窗口里开关）
       if (!this.menus.windowOpen() && !modal) this.menus.quests.hud(ui, settings.minimap ? 88 + 112 + 8 : 88); // 追踪中的任务
     }
-    ui.bottomLineY = 558; // 任务栏常驻在 576..600
+    ui.bottomLineY = 558 + viewBox.oy; // 说明文字跟着贴底的任务栏（任务栏比 4:3 再往下 viewBox.oy）
     this.menus.frame();
     this.panel.frame(this.menus.rects);
     if (this.chatWnd) this.chatWindow();
@@ -970,8 +981,17 @@ let frames = 0, fps = 0, fpsAt = performance.now(), workMs = 0;
 let closePendingAt = 0;       // 窗口数减少的时刻（关窗口的声音等 CLOSE_SE_DELAY 再放）
 const CLOSE_SE_DELAY = 250;
 
+/** 地图和战斗背景铺满窗口（按同一像素大小向外加），登录和界面仍是 4:3 */
+function syncStage() {
+  const fill = screen instanceof FieldScreen || (!!battle && !battle.quick);
+  canvas.parentElement?.classList.toggle("fill", fill);
+  syncMapView(fill, canvas.offsetWidth, canvas.offsetHeight);
+  renderer.setView(viewBox.w, viewBox.h);
+}
+
 function frame(now: number) {
   const workAt = performance.now();
+  syncStage();
   ui.begin();
   if (!(screen instanceof FieldScreen) && !battle) updatePalette(now, 0); // 登录画面固定用 0 号调色板（PaletteChange(DEF_PAL)）
   try {
@@ -995,7 +1015,7 @@ function frame(now: number) {
   fitView(canvas);
   renderer.draw(ui.quads, [0, 0, 0]);
   fitOverlay(overlay, ctx2d);
-  ctx2d.clearRect(0, 0, 800, 600);
+  ctx2d.clearRect(0, 0, viewBox.w, viewBox.h);
   drawOverlay(ctx2d, ui);
   InputBox.layoutAll();
   keyPressed.clear();
