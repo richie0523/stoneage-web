@@ -28,6 +28,7 @@ import (
 //	player  从这条线路上的玩家里挑（"player"）
 //	pet     从自己的宠物栏挑（客户端自己有）
 //	opt:a|b 只能选这几个
+//	quest   从任务列表里挑（"quest"，任务名与编号，gm_quest.go）
 //
 // 预设值 $floor / $x / $y 由客户端换成自己现在的位置，$vit / $str / $tgh / $dex、$earth.. 换成现在的数值。
 var gmMenu = []proto.GmItem{
@@ -83,6 +84,10 @@ var gmMenu = []proto.GmItem{
 	{Group: "其他", Cmd: "/war", Name: "家族对战", Args: []string{"对战场", "设成"}, Kinds: []string{"", "opt:prepare|fight|end|clear|show"}, Defaults: []string{"1", "show"},
 		Hint: "对战场 1..4 庄园、11..15 家族 PK 场：prepare 现在可进场、fight 马上开打、end 立刻判胜负、clear 清掉排程"},
 	{Group: "其他", Cmd: "/event", Name: "任务旗标", Args: []string{"编号", "设成"}, Kinds: []string{"", "opt:done|now|clear"}, Defaults: []string{"", "done"}, Hint: "done 做完、now 进行中、clear 清掉"},
+	{Group: "其他", Cmd: "/quest", Name: "任务列表", Args: []string{"任务", "设成"}, Kinds: []string{"quest", "opt:done|now|clear"}, Defaults: []string{"", "done"},
+		Hint: "点\"选择\"按任务名挑（列出任务名与编号），设成 done 完成、now 进行中、clear 清除；只改任务旗标，不发奖励"},
+	{Group: "其他", Cmd: "/mainquest", Name: "一键完成常用主线",
+		Hint: "把成人礼、转生要的四个洞窟、精灵王任务（含宠物转生要的 69、70）、6 转条件与雷尔任务的前置都设成完成；只改任务旗标，不发奖励"},
 	{Group: "其他", Cmd: "/fm", Name: "家族资料", Args: []string{"项目", "数值"}, Kinds: []string{"opt:fame|fill|manor|gold", ""}, Defaults: []string{"fame", "1000"},
 		Hint: "冒险声望、补满假族人、占有庄园（0 起，-1 放掉）、共同帐户"},
 	{Group: "管理", Cmd: "/who", Name: "在线玩家", Hint: "列出这条线路上的玩家与所在楼层"},
@@ -151,6 +156,10 @@ func (w *World) GmListReq(charID int, kind string) {
 				}
 				out.Entries = append(out.Entries, proto.GmEntry{ID: id, Name: s.Name, Info: string(memo)})
 			}
+		case "quest":
+			out.Entries = gmQuestList()
+			e.client.Send(out)
+			return
 		case "player":
 
 			for _, p := range w.players {
@@ -716,6 +725,12 @@ func (w *World) gmCommand(e *entity, text string) bool {
 		w.saveProgress(e)
 		w.flushQuests(e)
 		reply("任务旗标 %d 设为 %s。做完：%s　进行中：%s", n, mode, c.EndEvents, c.NowEvents)
+	case "/quest": // /quest 编号 [done|now|clear]：按任务列表设整个任务（gm_quest.go）
+		reply("%s", w.gmQuestCommand(e, f))
+
+	case "/mainquest": // /mainquest：一键完成常用主线任务（gm_quest.go）
+		reply("%s", w.gmMainQuestCommand(e))
+
 	case "/fm":
 		n := num(2, math.MinInt32, math.MaxInt32)
 		if bad {

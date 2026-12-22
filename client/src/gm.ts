@@ -22,7 +22,7 @@ export interface GmHost {
 const W = 9, H = 9; // 576×432
 const ROW = 22;
 const PICK_ROWS = 10;
-const PICK_TITLE: Record<string, string> = { item: "选择道具", enemy: "选择敌人（给宠物）", player: "选择玩家", skill: "选择宠物技能" };
+const PICK_TITLE: Record<string, string> = { item: "选择道具", enemy: "选择敌人（给宠物）", player: "选择玩家", skill: "选择宠物技能", quest: "选择任务" };
 const PLAYERS_TAB = "玩家";
 const HIST_TAB = "记录";
 const PLAYER_ROWS = 14;
