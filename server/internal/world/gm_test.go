@@ -354,3 +354,120 @@ func TestGMSetPasswordAndSecret(t *testing.T) {
 		t.Fatalf("新安全码应能找回密码：%v", err)
 	}
 }
+
+// GM /pettrans：照精灵王的宠物转生算法，不看人物等级、任务与玛蕾菲雅；不收玛蕾菲雅与项链、灵石。
+func TestGMPetTrans(t *testing.T) {
+	w, db, g := setup(t)
+	w.GMs = map[string]bool{"gmpet": true}
+	gm := newChar(t, db, "gmpet", 1000, 47, 82)
+	cl := &gmClient{account: "gmpet"}
+	w.Enter(gm, cl)
+	id := int(gm.ID)
+	target := enemyPet(t, w, petEnemy(t, g, 2).ID, 100, gm.ID) // 乌力乌力
+	target.Alloc = [4]int{22, 23, 11, 23}
+	low := enemyPet(t, w, petEnemy(t, g, 2).ID, 50, gm.ID)
+	mare := enemyPet(t, w, 1479, 79, gm.ID)
+	var slot, lowSlot, mareSlot int
+	w.Do(func() {
+		p := w.players[id]
+		slot = w.addPet(p, target)
+		lowSlot = w.addPet(p, low)
+		mareSlot = w.addPet(p, mare)
+	})
+	cl.take()
+	run := func(text string) string {
+		w.GmCommand(id, text)
+		w.Do(func() {})
+		m, ok := find[*proto.ChatMsg](cl.take())
+		if !ok {
+			t.Fatalf("%s 没有回应", text)
+		}
+		return m.Text
+	}
+	// 不合格：等级不够、玛蕾菲雅自己、骑着的
+	if r := run(fmt.Sprintf("/pettrans %d", lowSlot)); !strings.Contains(r, "80 级以上") {
+		t.Errorf("50 级的宠物不应能转生：%s", r)
+	}
+	if r := run(fmt.Sprintf("/pettrans %d", mareSlot)); !strings.Contains(r, "玛蕾菲雅不能转生") {
+		t.Errorf("玛蕾菲雅不应能转生：%s", r)
+	}
+	w.Do(func() { w.players[id].pets.Ride = slot })
+	if r := run(fmt.Sprintf("/pettrans %d", slot)); !strings.Contains(r, "骑乘中") {
+		t.Errorf("骑着的宠物不应能转生：%s", r)
+	}
+	w.Do(func() { w.players[id].pets.Ride = -1 })
+	w.Do(func() {
+		if p := w.players[id].pets.Pets[slot]; p.Level != 100 || p.Trans != 0 {
+			t.Fatalf("被拒绝时宠物不应改变：%+v", p)
+		}
+	})
+
+	// 成功（人物 1 级、没做任务、身上有 79 级玛蕾菲雅：用它的成长，但不收走）
+	if r := run(fmt.Sprintf("/pettrans %d", slot)); !strings.Contains(r, "转生为 1 转") || !strings.Contains(r, "保留") {
+		t.Errorf("/pettrans 应转生并用身上的玛蕾菲雅：%s", r)
+	}
+	total1 := 0
+	for _, a := range mare.Alloc {
+		total1 += max(1, a)
+	}
+	want := petTransAns(min(150, total1), 79, 100, target.Rank, 0)
+	w.Do(func() {
+		p := w.players[id]
+		pet := p.pets.Pets[slot]
+		if pet == nil || pet.Level != 1 || pet.Trans != 1 || pet.Exp != 0 || pet.Slot != 7 {
+			t.Fatalf("宠物应变回 1 级、转生 1 次、技能栏 7：%+v", pet)
+		}
+		if sum := pet.Alloc[0] + pet.Alloc[1] + pet.Alloc[2] + pet.Alloc[3]; sum < want-12 || sum > want+8 {
+			t.Errorf("新的成长总和应约为 %d（各项 −2..+2、整数除法）：%v", want, pet.Alloc)
+		}
+		if p.pets.Pets[mareSlot] != mare {
+			t.Error("GM 宠物转生不应收走玛蕾菲雅")
+		}
+		if p.eventNow(71) {
+			t.Error("GM 宠物转生不应改任务旗标 71")
+		}
+	})
+
+	// 二转：身上的一转用玛蕾菲雅（718）不算，改用随机生成的二代玛蕾菲雅；再转第三次被拒
+	run(fmt.Sprintf("/petlv %d 100", slot))
+	if r := run(fmt.Sprintf("/pettrans %d", slot)); !strings.Contains(r, "转生为 2 转") || !strings.Contains(r, "随机生成") {
+		t.Errorf("二转应转生并用随机生成的二代玛蕾菲雅：%s", r)
+	}
+	run(fmt.Sprintf("/petlv %d 100", slot))
+	if r := run(fmt.Sprintf("/pettrans %d", slot)); !strings.Contains(r, "不能再转生") {
+		t.Errorf("转生 2 次的宠物不应再转生：%s", r)
+	}
+	w.Do(func() {
+		if p := w.players[id].pets.Pets[slot]; p.Trans != 2 {
+			t.Errorf("应停在 2 转：%d", p.Trans)
+		}
+	})
+	// 选单里有这条指令
+	found := false
+	for _, m := range w.gmMenuItems() {
+		found = found || m.Cmd == "/pettrans"
+	}
+	if !found {
+		t.Error("GM 指令选单应有 /pettrans")
+	}
+}
+
+// 一般玩家不能用 /pettrans。
+func TestGMPetTransNotForPlayers(t *testing.T) {
+	w, db, g := setup(t)
+	w.GMs = map[string]bool{"boss2": true}
+	c := newChar(t, db, "notgm", 1000, 47, 82)
+	cl := &gmClient{account: "notgm"}
+	w.Enter(c, cl)
+	id := int(c.ID)
+	target := enemyPet(t, w, petEnemy(t, g, 2).ID, 100, c.ID)
+	var slot int
+	w.Do(func() { slot = w.addPet(w.players[id], target) })
+	w.GmCommand(id, fmt.Sprintf("/pettrans %d", slot))
+	w.Chat(id, "near", fmt.Sprintf("/pettrans %d", slot), 0, 3)
+	w.Do(func() {
+		if p := w.players[id].pets.Pets[slot]; p.Level != 100 || p.Trans != 0 {
+			t.Errorf("一般玩家的 /pettrans 不应执行：%+v", p)
+		}
+	})
+}

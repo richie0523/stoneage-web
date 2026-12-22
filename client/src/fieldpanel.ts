@@ -73,12 +73,13 @@ export class FieldPanel {
     if (this.etcOpen) this.etcWindow(rects);
     if (this.host.hidden() || this.etcOpen) return;
     const ui = this.host.ui, h = this.host;
-    const savedOy = ui.oy;
-    ui.oy = 0; // 顶栏贴着画面上沿，不跟着 4:3 上下居中
+    const savedOx = ui.ox, savedOy = ui.oy;
+    ui.oy = 0; // 顶栏贴着画面上沿
+    ui.ox = 0; // 左上贴着画面左边（这组图的左缘就在 x = 0）
     // 原版画在 (148, 27)，但这套资源的 28553 锚点偏了 17 像素（左边出画面、底图上的 Mail Call 字和新邮件灯 26107 错开），右移对齐
     ui.image(CG.LEFT, 148 + 17, 27);
-    const up = viewBox.oy; // 名字遮挡用的矩形仍是 800×600 坐标，顶栏上移了这么多
-    rects.push([0, -up, 328, 54 - up]);
+    const up = viewBox.oy, left = viewBox.ox; // 名字遮挡用的矩形仍是 800×600 坐标
+    rects.push([-left, -up, 328 - left, 54 - up]);
     const tip = (id: string, text: string) => { if (ui.hovered(id)) ui.bottomLine = text; };
     const btn = (img: number, x: number, y: number, id: string, pressed = img + 1) => {
       const down = ui.mouse.down && ui.hovered(id);
@@ -103,10 +104,11 @@ export class FieldPanel {
     if (btn(CG.VENDOR, 176, 19, "fp-vendor", CG.VENDOR - 1) && !h.walking() && this.canSend()) h.vendor();
     tip("fp-vendor", "摆摊：面前没人时设定自己的摊位；面向摆摊的人就看他的摊位。");
 
-    // 右上
+    // 右上：这组图的右缘在 x = 800，再往右移到画面右缘
+    ui.ox = viewBox.w - 800;
     ui.image(CG.RIGHT, RX + 54, 33);
     ui.image(CG.RIGHT_BACK, RX + 68, 32);
-    rects.push([RX - 28, -up, RX + 136, 63 - up]);
+    rects.push([RX - 28 + left, -up, RX + 136 + left, 63 - up]);
     const f = h.floor();
     const watchOnly = f < 10000 && Math.floor(f / 1000) > 0 && f % 1000 === 7 || f === 130;
     const noJoin = [1008, 1021, 3008, 3021, 10919, 10920, 20711, 20712, 10204].includes(f);
@@ -121,7 +123,7 @@ export class FieldPanel {
     tip("fp-help", "任务查询。");
     if (btn(CG.ACT, RX + 68, 32, "fp-act")) h.actions();
     tip("fp-act", "人物的各种动作。");
-    ui.oy = savedOy;
+    ui.ox = savedOx; ui.oy = savedOy;
   }
 
   /** 游戏设定（etcSwitch）：MakeWindowDisp(16, 16, 3, 5)，每行 (x + 20, y + 26 + 30i)，值在 x + 105，关闭钮在 (x + 96, 216) */

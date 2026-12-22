@@ -18,6 +18,38 @@ export function syncMapView(fill: boolean, cssW: number, cssH: number) {
   viewBox.oy = (viewBox.h - 600) / 2;
 }
 
+// 登录图 26301 是 640×480，画在 (400, 300)、锚点 (−320, −240)，正好落在 800×600 的 (80, 60)
+const LOGIN_ART = { x: 80, y: 60, w: 640, h: 480 };
+// 账号框、按钮和注册窗口都要留在画面里
+const LOGIN_SAFE = { x1: 80, y1: 130, x2: 590, y2: 410 };
+
+/** 登录图铺满窗口：按原比例放大到盖住窗口，多出来的边裁掉；裁的时候让登录框留在画面内 */
+export function syncLoginView(cssW: number, cssH: number) {
+  if (cssW < 1 || cssH < 1) { viewBox.w = 800; viewBox.h = 600; viewBox.ox = 0; viewBox.oy = 0; return; }
+  const a = cssW / cssH;
+  let vw: number, vh: number;
+  if (a >= LOGIN_ART.w / LOGIN_ART.h) { vw = LOGIN_ART.w; vh = LOGIN_ART.w / a; }
+  else { vh = LOGIN_ART.h; vw = LOGIN_ART.h * a; }
+  vw = Math.max(1, Math.round(vw));
+  vh = Math.max(1, Math.round(vh));
+  let x = LOGIN_ART.x + (LOGIN_ART.w - vw) / 2;
+  let y = LOGIN_ART.y + (LOGIN_ART.h - vh) / 2;
+  if (vw >= LOGIN_SAFE.x2 - LOGIN_SAFE.x1) {
+    if (x > LOGIN_SAFE.x1) x = LOGIN_SAFE.x1;
+    if (x + vw < LOGIN_SAFE.x2) x = LOGIN_SAFE.x2 - vw;
+  }
+  if (vh >= LOGIN_SAFE.y2 - LOGIN_SAFE.y1) {
+    if (y > LOGIN_SAFE.y1) y = LOGIN_SAFE.y1;
+    if (y + vh < LOGIN_SAFE.y2) y = LOGIN_SAFE.y2 - vh;
+  }
+  x = Math.round(Math.max(LOGIN_ART.x, Math.min(LOGIN_ART.x + LOGIN_ART.w - vw, x)));
+  y = Math.round(Math.max(LOGIN_ART.y, Math.min(LOGIN_ART.y + LOGIN_ART.h - vh, y)));
+  viewBox.w = vw;
+  viewBox.h = vh;
+  viewBox.ox = -x;
+  viewBox.oy = -y;
+}
+
 // 原版文字调色（loadrealbin.h FontPal）
 export const FONT = {
   WHITE: "#ffffff", AQUA: "#00ffff", PURPLE: "#ff00ff", BLUE: "#4848fa", YELLOW: "#ffea39",

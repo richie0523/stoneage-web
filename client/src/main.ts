@@ -8,7 +8,7 @@ import { loadResume, loadToken, saveResume } from "./authtoken.ts";
 import { Field, MIND_KEEP, MOVE, dirTo, mapSpan, type Label } from "./field.ts";
 import { Renderer } from "./renderer.ts";
 import { LineScreen, CharSelectScreen, LoginScreen, type App, type Screen, CG } from "./screens.ts";
-import { FONT, FONT_FAMILY, FONT_SIZE, InputBox, Mouse, Ui, drawOverlay, fitOverlay, fitView, measure, syncMapView, viewBox } from "./ui.ts";
+import { FONT, FONT_FAMILY, FONT_SIZE, InputBox, Mouse, Ui, drawOverlay, fitOverlay, fitView, measure, syncLoginView, syncMapView, viewBox } from "./ui.ts";
 import { FONT_PAL, Menus, saveSettings, settings } from "./menus.ts";
 import { ACTION_KEYS } from "./actions.ts";
 import { ETC, FieldPanel } from "./fieldpanel.ts";
@@ -981,11 +981,13 @@ let frames = 0, fps = 0, fpsAt = performance.now(), workMs = 0;
 let closePendingAt = 0;       // 窗口数减少的时刻（关窗口的声音等 CLOSE_SE_DELAY 再放）
 const CLOSE_SE_DELAY = 250;
 
-/** 地图和战斗背景铺满窗口（按同一像素大小向外加），登录和界面仍是 4:3 */
+/** 地图、战斗背景、登录图铺满窗口。地图按同一像素向外加；登录图按原比例放大到盖住窗口 */
 function syncStage() {
-  const fill = screen instanceof FieldScreen || (!!battle && !battle.quick);
+  const login = screen instanceof LoginScreen;
+  const fill = login || screen instanceof FieldScreen || (!!battle && !battle.quick);
   canvas.parentElement?.classList.toggle("fill", fill);
-  syncMapView(fill, canvas.offsetWidth, canvas.offsetHeight);
+  if (login) syncLoginView(canvas.offsetWidth, canvas.offsetHeight);
+  else syncMapView(fill, canvas.offsetWidth, canvas.offsetHeight);
   renderer.setView(viewBox.w, viewBox.h);
 }
 

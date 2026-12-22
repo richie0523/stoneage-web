@@ -331,16 +331,17 @@ export class Menus {
 
   // ---------------- 任务栏 ----------------
   // 原版：底图 CG_TASK_BAR_BACK 常驻 (TASK_BAR_X, TASK_BAR_Y) = (320, 468 + 120)，鼠标进到 y ≥ 576 时按钮才升起。
-  // 这里按需求改为按钮常驻显示（不再藏在画面下方）。按钮图的锚点偏移本身就按 800 宽排好了，底图却只有 640 宽
-  // （原版 800 模式下贴在左边，右侧露空），这里再补画一次铺满 800。
+  // 这里按需求改为按钮常驻显示（不再藏在画面下方）。底图 640 宽，横向铺满窗口；按钮按 800 宽里的间距拉开。
   private taskBar() {
-    const ui = this.ui, TASK_BAR_X = 320, TASK_BAR_Y = 588;
-    const savedOy = ui.oy;
-    ui.oy = viewBox.h - 600; // 任务栏贴着画面下沿，不跟着 4:3 上下居中
-    ui.image(CG.TASK_BAR_BACK, TASK_BAR_X, TASK_BAR_Y);
-    ui.image(CG.TASK_BAR_BACK, TASK_BAR_X + 160, TASK_BAR_Y);
-    const x = TASK_BAR_X, y = TASK_BAR_Y;
-    const btn = (num: number, dx: number, on: boolean, id: string) => ui.image(num + (on ? 1 : 0), x + dx, y, id) && ui.clicked(id);
+    const ui = this.ui, y = 588;
+    const savedOx = ui.ox, savedOy = ui.oy;
+    ui.ox = 0;
+    ui.oy = viewBox.h - 600; // 贴着画面下沿
+    const tiles = Math.max(1, Math.ceil(viewBox.w / 640));
+    for (let i = 0; i < tiles; i++) ui.image(CG.TASK_BAR_BACK, 320 + i * 640, y);
+    // dx 是按钮之间空出来的间距。窗口更宽时这些空隙拉开，最左和最右的位置不变
+    const at = (dx: number) => 320 + dx * (viewBox.w - 660) / 140;
+    const btn = (num: number, dx: number, on: boolean, id: string) => ui.image(num + (on ? 1 : 0), at(dx), y, id) && ui.clicked(id);
     const todo = (name: string) => this.host.chat(`${name}功能尚未开放。`, FONT.RED);
     if (btn(CG.TASK_BAR_MAP, 0, this.mapOpen, "tb-map")) this.toggleMap();
     if (btn(CG.TASK_BAR_STATUS, 24, this.statusOpen, "tb-status")) this.toggleStatus();
@@ -349,7 +350,7 @@ export class Menus {
     if (btn(CG.TASK_BAR_MAIL, 95, this.mail.open, "tb-mail")) this.toggleMail();
     if (btn(CG.TASK_BAR_ALBUM, 118, album.open, "tb-album")) this.toggleAlbum();
     if (btn(CG.TASK_BAR_SYSTEM, 140, this.systemOpen, "tb-system")) this.toggleSystem();
-    ui.oy = savedOy;
+    ui.ox = savedOx; ui.oy = savedOy;
   }
 
   // ---------------- 地图窗口 ----------------

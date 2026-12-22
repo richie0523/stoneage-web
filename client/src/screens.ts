@@ -10,7 +10,7 @@ import { forgetToken, loadResume, loadToken, rememberedToken, saveResume, saveTo
 import { Actor } from "./field.ts";
 import type { Connection } from "./net.ts";
 import type { CharSummary, ServerGroup } from "./proto.gen.ts";
-import { FONT, InputBox, OFFSET_640, SYS, measure, type Ui } from "./ui.ts";
+import { FONT, InputBox, OFFSET_640, SYS, measure, viewBox, type Ui } from "./ui.ts";
 
 const [OX, OY] = OFFSET_640;
 
@@ -163,6 +163,8 @@ export class LoginScreen implements Screen {
 
   frame() {
     const ui = this.app.ui;
+    ui.ox = viewBox.ox; ui.oy = viewBox.oy; // 整张登录图跟着铺满后的窗口走
+    ui.bottomLineY = viewBox.h - 18 - viewBox.oy;
     ui.image(CG.ID_PASS, 400, 300);
     if (this.status) {
       ui.text(502 - measure(this.status) / 2, 194, this.status, FONT.YELLOW);

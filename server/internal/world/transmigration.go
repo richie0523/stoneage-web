@@ -540,22 +540,7 @@ func (w *World) petTransmigrate(p *entity, slot int, seg string) string {
 	if m == nil || temp == nil || !w.petTransCheck(p) {
 		return transMsg(seg, "failmsg") // 原版这里不回窗口
 	}
-	alloc := func(a [4]int) (v [4]int, sum int) {
-		for i := range a {
-			v[i] = max(1, a[i])
-			sum += v[i]
-		}
-		return
-	}
-	ma, total1 := alloc(m.Alloc)
-	total1 = max(0, min(150, total1))
-	pa, total2 := alloc(pet.Alloc)
-	ans := petTransAns(total1, total2, pet.Level, pet.Rank, pet.Trans)
-	total := total1 + total2*4
-	var work [4]int
-	for i := range work {
-		work[i] = ans * (ma[i] + pa[i]*4) / total
-	}
+	work := petTransWork(m.Alloc, pet)
 	// 交出玛蕾菲雅（同模板的都交出）
 	mtemp := m.TempNo
 	for i, q := range p.pets.Pets {
@@ -626,3 +611,28 @@ func (w *World) petReborn(p *entity, pet *Pet, temp *data.EnemyTemp, work [4]int
 	pet.Trans++
 	pet.HP = w.petMaxHP(pet)
 }
+
+// petTransWork 是 NPC_PetTransManStatus 算新成长率的部分：由玛蕾菲雅与宠物的成长率（各至少当作 1）算出转生后的成长率，
+// 再交给 petReborn（GetNewPet）。精灵王的宠物转生与 GM 的 /pettrans 共用。
+func petTransWork(mAlloc [4]int, pet *Pet) [4]int {
+	alloc := func(a [4]int) (v [4]int, sum int) {
+		for i := range a {
+			v[i] = max(1, a[i])
+			sum += v[i]
+		}
+		return
+	}
+	ma, total1 := alloc(mAlloc)
+	total1 = max(0, min(150, total1))
+	pa, total2 := alloc(pet.Alloc)
+	ans := petTransAns(total1, total2, pet.Level, pet.Rank, pet.Trans)
+	total := total1 + total2*4
+	var work [4]int
+	for i := range work {
+		work[i] = ans * (ma[i] + pa[i]*4) / total
+	}
+	return work
+}
+
+// gmPetTransMarefia 是 GM /pettrans 没带合格玛蕾菲雅时用的敌人编号：一转用玛蕾菲雅（1479，模板 718），二转用二代玛蕾菲雅（2547，模板 401）。
+var gmPetTransMarefia = [2]int{1479, 2547}

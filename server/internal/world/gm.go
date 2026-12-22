@@ -65,7 +65,7 @@ var gmMenu = []proto.GmItem{
 	{Group: "物品", Cmd: "/repair", Name: "修好装备", Hint: "身上、道具栏与宠物身上的道具耐久回满"},
 	{Group: "物品", Cmd: "/bank", Name: "家族银行存款", Args: []string{"金额"}, Kinds: []string{""}, Defaults: []string{"100000"}, Hint: "家族银行的个人帐户"},
 	{Group: "物品", Cmd: "/clearbag", Name: "清空道具栏", Args: []string{"确认"}, Kinds: []string{"opt:确定"}, Defaults: []string{"确定"}, Hint: "丢掉道具栏里的全部道具（装备着的不动）"},
-	{Group: "宠物", Cmd: "/pet", Name: "给宠物", Args: []string{"敌人", "等级"}, Kinds: []string{"enemy", ""}, Defaults: []string{"", "1"}, Hint: "照捕获的方式给；点\"选择\"从全部敌人里挑"},
+	{Group: "宠物", Cmd: "/pet", Name: "给宠物", Args: []string{"敌人", "等级"}, Kinds: []string{"enemy", ""}, Defaults: []string{"", "1"}, Hint: "照捕获的方式给；点\"选择\"从全部敌人里挑。清单最前面有「79满状态玛蕾菲雅」（二代，一转二转都能用）与「79满状态一代玛蕾菲雅」，选了就给 79 级、满档成长的那只，不用填等级"},
 	{Group: "宠物", Cmd: "/petlv", Name: "宠物等级", Args: []string{"宠物", "等级"}, Kinds: []string{"pet", ""}, Defaults: []string{"", "30"}, Hint: "照升级的方式长上去（只能往上）"},
 	{Group: "宠物", Cmd: "/petai", Name: "宠物忠诚", Args: []string{"宠物", "变动值"}, Kinds: []string{"pet", ""}, Defaults: []string{"", "10000"}, Hint: "忠诚度变动值，10000 = +100"},
 	{Group: "宠物", Cmd: "/petskill", Name: "教宠物技能", Args: []string{"宠物", "技能栏", "技能"}, Kinds: []string{"pet", "opt:1|2|3|4|5|6|7", "skill"},
@@ -73,6 +73,8 @@ var gmMenu = []proto.GmItem{
 	{Group: "宠物", Cmd: "/petname", Name: "宠物改名", Args: []string{"宠物", "名字"}, Kinds: []string{"pet", ""}, Hint: "不管是谁抓的都能改（最多 16 个字节）"},
 	{Group: "宠物", Cmd: "/petrank", Name: "宠物档次", Args: []string{"宠物", "档次"}, Kinds: []string{"pet", "opt:0|1|2|3|4|5"}, Defaults: []string{"", "5"},
 		Hint: "升级时的成长倍率：0 是 4.5~5.0 倍，5 是 5.5~6.0 倍"},
+	{Group: "宠物", Cmd: "/pettrans", Name: "宠物转生", Args: []string{"宠物"}, Kinds: []string{"pet"},
+		Hint: "照精灵王的宠物转生算法转生一次（宠物要 80 级以上、不到 2 转，骑着的不行）；不看人物等级与任务。身上有合格的 79 级玛蕾菲雅就用它的成长，否则按游戏生成玛蕾菲雅的方式随机一只；不收玛蕾菲雅与项链、灵石"},
 	{Group: "宠物", Cmd: "/petdel", Name: "删除宠物", Args: []string{"宠物"}, Kinds: []string{"pet"}, Hint: "直接从宠物栏拿掉（骑着的会先下来）"},
 	{Group: "宠物", Cmd: "/learnride", Name: "骑乘等级", Args: []string{"可骑等级"}, Kinds: []string{"opt:40|80|120|200"}, Defaults: []string{"200"}, Hint: "骑乘训练师的课程：能骑几级以下的宠物"},
 	{Group: "战斗", Cmd: "/encount", Name: "立即遇敌", Args: []string{"敌人", "等级"}, Kinds: []string{"enemy", ""}, Defaults: []string{"", ""},
@@ -158,6 +160,16 @@ func (w *World) GmListReq(charID int, kind string) {
 			return
 		}
 		slices.SortFunc(out.Entries, func(a, b proto.GmEntry) int { return cmp.Compare(a.ID, b.ID) })
+		if kind == "enemy" {
+			// GM 专用的「79满状态玛蕾菲雅」放在清单最前面：不是 enemy1.txt 里的敌人，编号借用没用到的敌人编号
+			var special []proto.GmEntry
+			for _, sp := range gmSpecialPets {
+				if w.game.Battle.Enemies[sp.ID] == nil && w.game.Battle.Enemies[sp.Enemy] != nil {
+					special = append(special, proto.GmEntry{ID: sp.ID, Name: sp.Name, Info: "Lv79 满档成长"})
+				}
+			}
+			out.Entries = append(special, out.Entries...)
+		}
 		e.client.Send(out)
 	})
 }
@@ -550,6 +562,14 @@ func (w *World) gmCommand(e *entity, text string) bool {
 
 	case "/pet": // /pet 敌人编号 [等级]：照捕获的方式给一只宠物（enemy1.txt 的编号）
 		id := num(1, 0, math.MaxInt32)
+		if !bad && w.game.Battle.Enemies[id] == nil {
+			for _, sp := range gmSpecialPets {
+				if sp.ID == id {
+					w.gmGiveSpecialPet(e, sp, reply)
+					return true
+				}
+			}
+		}
 		lv := 0
 		if len(f) > 2 {
 			lv = num(2, 1, MaxLevel)
@@ -896,6 +916,58 @@ func (w *World) gmCommand(e *entity, text string) bool {
 			w.petsChanged(e)
 			reply("%s 的第 %d 个技能栏学会了 %s", p.displayName(), k, s.Name)
 		}
+	case "/pettrans": // /pettrans 格位：照精灵王的宠物转生算法，不看人物等级、任务与玛蕾菲雅，也不收东西
+		slot := num(1, 0, PetSlots-1)
+		if bad {
+			return usage()
+		}
+		p := w.petAt(e, slot)
+		switch {
+		case p == nil:
+			reply("第 %d 格没有宠物", slot+1)
+			return true
+		case e.fight != nil:
+			reply("战斗中不能让宠物转生")
+			return true
+		case p.Away:
+			reply("%s 不在身上", p.displayName())
+			return true
+		case e.pets.Ride == slot:
+			reply("骑乘中的宠物不能转生")
+			return true
+		case p.TempNo == transPetRebel || p.TempNo == transPetRebl2:
+			reply("玛蕾菲雅不能转生")
+			return true
+		case p.Level < transMinLevel:
+			reply("%s 要 %d 级以上才能转生（现在 %d 级）", p.displayName(), transMinLevel, p.Level)
+			return true
+		case p.Trans > 1:
+			reply("%s 已经转生 %d 次，不能再转生了", p.displayName(), p.Trans)
+			return true
+		}
+		temp := w.game.Battle.Temps[p.TempNo]
+		if temp == nil {
+			reply("找不到 %s 的资料", p.displayName())
+			return true
+		}
+		var mAlloc [4]int
+		var src string
+		if m := w.marefia(e, p.Trans); m != nil {
+			mAlloc, src = m.Alloc, "身上的 "+m.displayName()+"（保留，不收走）"
+		} else {
+			en := w.game.Battle.Enemies[gmPetTransMarefia[min(p.Trans, 1)]]
+			if en == nil {
+				reply("找不到玛蕾菲雅的资料")
+				return true
+			}
+			m := w.petFromEnemy(en)
+			mAlloc, src = m.Alloc, "随机生成的"+m.Name
+		}
+		before := p.Alloc
+		w.petReborn(e, p, temp, petTransWork(mAlloc, p))
+		w.petsChanged(e)
+		reply("%s 转生为 %d 转：成长率 %v → %v，变回 1 级；玛蕾菲雅用%s，成长 %v", p.displayName(), p.Trans, before, p.Alloc, src, mAlloc)
+
 	case "/petdel":
 		slot := num(1, 0, PetSlots-1)
 		if bad {

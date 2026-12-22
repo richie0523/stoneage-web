@@ -82,6 +82,10 @@ func (w *World) GmDetailReq(charID int, kind string, id int) {
 		case "enemy":
 			en := w.game.Battle.Enemies[id]
 			if en == nil {
+				if lines, img := w.gmSpecialPetDetail(id); lines != nil { // 「79满状态玛蕾菲雅」等专用选项
+					out.Image, out.Lines = img, lines
+					e.client.Send(out)
+				}
 				return
 			}
 			t := w.game.Battle.Temps[en.TempNo]
